@@ -86,11 +86,11 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  app.listen(PORT, () => {
+  app.listen(PORT, '0.0.0.0', () => {
     console.log(`=======================================================`);
     console.log(` Faculty-Student Selection Portal (FSSP) Server Started `);
     console.log(` Roles: ADMIN & STUDENT only`);
-    console.log(` Running on: http://localhost:${PORT}`);
+    console.log(` Running on: http://0.0.0.0:${PORT}`);
     console.log(`=======================================================`);
   });
 }
