@@ -2376,13 +2376,20 @@ async function loadAdminLiveSelections() {
 
 async function fetchLiveSelections() {
   try {
-    const [selRes, roundsRes] = await Promise.all([
+    const promises = [
       api.get('/api/selections/live'),
       api.get('/api/rounds')
-    ]);
+    ];
+    if (!ADMIN_DATA.students || ADMIN_DATA.students.length === 0) {
+      promises.push(api.get('/api/students'));
+    }
+    const [selRes, roundsRes, stuRes] = await Promise.all(promises);
     ADMIN_DATA.selections = (selRes && selRes.selections) ? selRes.selections : [];
     if (roundsRes && roundsRes.rounds) {
       ADMIN_DATA.rounds = roundsRes.rounds;
+    }
+    if (stuRes && stuRes.students) {
+      ADMIN_DATA.students = stuRes.students;
     }
     renderLiveSelectionsList();
   } catch (err) {
@@ -2407,46 +2414,137 @@ function filterLiveGroup(grp) {
   renderLiveSelectionsList();
 }
 
+function handleLiveSearchInput(e) {
+  ADMIN_DATA.liveSearchTerm = (e.target.value || '').trim();
+  renderLiveSelectionsList();
+}
+
+function clearLiveSearch() {
+  ADMIN_DATA.liveSearchTerm = '';
+  renderLiveSelectionsList();
+}
+
+function setLiveViewMode(mode) {
+  ADMIN_DATA.liveViewMode = mode;
+  renderLiveSelectionsList();
+}
+
+// Dynamically compute formatted roll number ranges from student array
+function computeDynamicRollRanges(stuList, fallbackText) {
+  if (!stuList || stuList.length === 0) return fallbackText;
+  const regs = [...stuList].map(s => s.reg_no.trim().toUpperCase()).sort();
+  const byPrefix = {};
+  for (const r of regs) {
+    const p = r.length >= 8 ? r.slice(0, 8) : r.slice(0, 5);
+    if (!byPrefix[p]) byPrefix[p] = [];
+    byPrefix[p].push(r);
+  }
+  const parts = [];
+  for (const p of Object.keys(byPrefix)) {
+    const list = byPrefix[p];
+    if (list.length === 1) {
+      parts.push(list[0]);
+    } else {
+      parts.push(`${list[0]} to ${list[list.length - 1]}`);
+    }
+  }
+  return parts.join(' & ');
+}
+
 function renderLiveSelectionsList() {
   try {
     const container = document.getElementById('admin-tab-content');
     if (!container) return;
 
+    // Track active search input focus to maintain seamless real-time typing across 3.5s poll intervals
+    const activeEl = document.activeElement;
+    const isSearchFocused = activeEl && activeEl.id === 'live-selection-search';
+    const cursorStart = isSearchFocused ? activeEl.selectionStart : null;
+    const cursorEnd = isSearchFocused ? activeEl.selectionEnd : null;
+
     const selections = ADMIN_DATA.selections || [];
     const rounds = ADMIN_DATA.rounds || [];
+    const allStudents = ADMIN_DATA.students || [];
 
     ADMIN_DATA.liveYearFilter = ADMIN_DATA.liveYearFilter || 3;
     const curYear = parseInt(ADMIN_DATA.liveYearFilter, 10);
+    ADMIN_DATA.liveViewMode = ADMIN_DATA.liveViewMode || 'SELECTIONS'; // 'SELECTIONS' or 'STUDENTS'
 
-    // Distinct rounds for Group 1 and Group 2 for the active year
+    // Distinct rounds for Group 1 (Group A) and Group 2 (Group B)
     const yearRounds = rounds.filter(r => r.academic_year === curYear);
-    const roundG1 = yearRounds.find(r => r.target_group === 'Group 1') || null;
-    const roundG2 = yearRounds.find(r => r.target_group === 'Group 2') || null;
+    const roundG1 = yearRounds.find(r => r.target_group === 'Group 1' || r.target_group === 'Group A') || null;
+    const roundG2 = yearRounds.find(r => r.target_group === 'Group 2' || r.target_group === 'Group B') || null;
 
     const isG1Active = roundG1 && roundG1.status === 'ACTIVE';
     const isG1Paused = roundG1 && roundG1.status === 'PAUSED';
-    const g1Selections = selections.filter(s => s.student_section === 'Group 1' && (!roundG1 || s.selection_round_id === roundG1.id || true));
+    const g1Selections = selections.filter(s => (s.student_section === 'Group 1' || s.student_section === 'Group A') && (!roundG1 || s.selection_round_id === roundG1.id || true));
     const g1Confirmed = g1Selections.filter(s => s.status === 'CONFIRMED').length;
 
     const isG2Active = roundG2 && roundG2.status === 'ACTIVE';
     const isG2Paused = roundG2 && roundG2.status === 'PAUSED';
-    const g2Selections = selections.filter(s => s.student_section === 'Group 2' && (!roundG2 || s.selection_round_id === roundG2.id || true));
+    const g2Selections = selections.filter(s => (s.student_section === 'Group 2' || s.student_section === 'Group B') && (!roundG2 || s.selection_round_id === roundG2.id || true));
     const g2Confirmed = g2Selections.filter(s => s.status === 'CONFIRMED').length;
 
-    const g1RollText = curYear === 2
-      ? '25091A0501 to 25091A05CT (501 to 5CT)'
-      : '24091A0501 to 24091A05DB (501 to 5DB & LE 501–525)';
-    const g1CohortText = curYear === 2 ? '190 Students' : '216 Students';
-    const g2RollText = curYear === 2
-      ? '25091A05CU to 25091A05JN (5CU to 5JN & LE 501–544)'
-      : '24091A05DC to 24091A05KN (5DC to 5KN & LE 526–549)';
-    const g2CohortText = curYear === 2 ? '231 Students' : '215 Students';
+    // Filter students by current year and cohort
+    const isGrp1 = s => s.section === 'Group 1' || s.section === 'Group A' || s.section === 'A';
+    const isGrp2 = s => s.section === 'Group 2' || s.section === 'Group B' || s.section === 'B';
+
+    const g1Students = allStudents.filter(s => s.academic_year === curYear && isGrp1(s));
+    const g2Students = allStudents.filter(s => s.academic_year === curYear && isGrp2(s));
+
+    const g1TotalCount = g1Students.length || 132;
+    const g2TotalCount = g2Students.length || 131;
+
+    // Dynamically computed live Roll Number ranges
+    const g1RollText = computeDynamicRollRanges(g1Students, '24091A3301 to 24091A33C7 & 25095A3301 to 25095A3317');
+    const g1CohortText = `${g1TotalCount} Students`;
+    const g2RollText = computeDynamicRollRanges(g2Students, '24091A33C8 to 24091A33R8, 25095A3318 to 25095A3332, 22091A3337, 23091A3335');
+    const g2CohortText = `${g2TotalCount} Students`;
+
+    // Unique Student submission counts
+    const g1UniqueConfirmedIds = new Set(g1Selections.filter(s => s.status === 'CONFIRMED').map(s => s.student_id));
+    const g2UniqueConfirmedIds = new Set(g2Selections.filter(s => s.status === 'CONFIRMED').map(s => s.student_id));
+    const g1StudentsDone = g1UniqueConfirmedIds.size;
+    const g2StudentsDone = g2UniqueConfirmedIds.size;
+    const g1Pct = Math.round((g1StudentsDone / g1TotalCount) * 100) || 0;
+    const g2Pct = Math.round((g2StudentsDone / g2TotalCount) * 100) || 0;
 
     const activeFilter = ADMIN_DATA.liveGroupFilter || 'ALL';
+    const rawSearch = (ADMIN_DATA.liveSearchTerm || '').trim().toUpperCase();
+
+    // Filter selections for stream table
     const displayedSelections = selections.filter(s => {
-      if (activeFilter === 'Group 1') return s.student_section === 'Group 1';
-      if (activeFilter === 'Group 2') return s.student_section === 'Group 2';
+      if (activeFilter === 'Group 1' && !(s.student_section === 'Group 1' || s.student_section === 'Group A')) return false;
+      if (activeFilter === 'Group 2' && !(s.student_section === 'Group 2' || s.student_section === 'Group B')) return false;
+      if (rawSearch) {
+        const rReg = (s.student_reg_no || '').toUpperCase();
+        const rName = (s.student_name || '').toUpperCase();
+        const rFac = (s.faculty_name || '').toUpperCase();
+        const rSub = (s.subject_name || '').toUpperCase() + ' ' + (s.subject_code || '').toUpperCase();
+        return rReg.includes(rawSearch) || rName.includes(rawSearch) || rFac.includes(rawSearch) || rSub.includes(rawSearch);
+      }
       return true;
+    });
+
+    // Build per-student aggregate roster for current active year
+    const curYearStudents = allStudents.filter(s => s.academic_year === curYear);
+    const studentAggregates = curYearStudents.filter(s => {
+      if (activeFilter === 'Group 1' && !isGrp1(s)) return false;
+      if (activeFilter === 'Group 2' && !isGrp2(s)) return false;
+      if (rawSearch) {
+        const sReg = (s.reg_no || '').toUpperCase();
+        const sName = (s.name || '').toUpperCase();
+        return sReg.includes(rawSearch) || sName.includes(rawSearch);
+      }
+      return true;
+    }).map(s => {
+      const studentSels = selections.filter(sel => sel.student_id === s.id && sel.status === 'CONFIRMED');
+      return {
+        ...s,
+        selections: studentSels,
+        isComplete: studentSels.length >= 4,
+        selectionCount: studentSels.length
+      };
     });
 
     container.innerHTML = `
@@ -2474,7 +2572,7 @@ function renderLiveSelectionsList() {
         <!-- Dual Group Master Live Control Centers -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-          <!-- Card 1: Group 1 -->
+          <!-- Card 1: Group A -->
           <div class="bg-gradient-to-br ${isG1Active ? 'from-emerald-950 via-slate-900 to-emerald-950 border-emerald-500/40 shadow-emerald-900/20' : (isG1Paused ? 'from-amber-950 via-slate-900 to-amber-950 border-amber-500/40 shadow-amber-900/20' : 'from-slate-900 via-indigo-950 to-slate-900 border-slate-700')} p-6 rounded-3xl border shadow-xl text-white flex flex-col justify-between space-y-5">
             <div>
               <div class="flex items-center justify-between gap-3">
@@ -2484,14 +2582,29 @@ function renderLiveSelectionsList() {
                     Year ${curYear} &bull; GROUP A
                   </h3>
                 </div>
-                <span class="px-3 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${isG1Active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : (isG1Paused ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : 'bg-slate-700 text-slate-300 border border-slate-600')}">
-                  ${roundG1 ? roundG1.status : 'NOT CONFIGURED'}
-                </span>
+                <div class="flex items-center gap-2">
+                  <button onclick="openLiveRosterModal('Group 1')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg text-[11px] font-bold text-blue-200 transition-all cursor-pointer flex items-center gap-1.5" title="View all enrolled roll numbers and live status">
+                    <i class="fa-solid fa-address-book"></i>
+                    <span>Roll Numbers (${g1CohortText})</span>
+                  </button>
+                  <span class="px-3 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${isG1Active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : (isG1Paused ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : 'bg-slate-700 text-slate-300 border border-slate-600')}">
+                    ${roundG1 ? roundG1.status : 'NOT CONFIGURED'}
+                  </span>
+                </div>
               </div>
-              <div class="text-xs text-blue-300 font-semibold mt-1">
-                Roll Nos: <strong>${g1RollText}</strong> &bull; Total Cohort: <strong>${g1CohortText}</strong>
+
+              <!-- Live Dynamic Roll Number Cohort Summary -->
+              <div class="text-xs text-blue-200/90 font-medium mt-2 bg-blue-950/40 p-2.5 rounded-xl border border-blue-500/20 flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-400 text-[11px] font-semibold uppercase tracking-wider">Enrolled Roll Numbers</span>
+                  <span class="text-blue-300 font-bold">${g1CohortText}</span>
+                </div>
+                <div class="mono-font text-white font-bold text-[11px] leading-relaxed break-words">
+                  ${g1RollText}
+                </div>
               </div>
-              <p class="text-xs ${isG1Active ? 'text-emerald-200' : 'text-slate-300'} mt-2 leading-relaxed">
+
+              <p class="text-xs ${isG1Active ? 'text-emerald-200' : 'text-slate-300'} mt-2.5 leading-relaxed">
                 ${isG1Active
         ? '🟢 LIVE ACTIVE: GROUP A students can submit choices right now in real time.'
         : (isG1Paused
@@ -2500,16 +2613,22 @@ function renderLiveSelectionsList() {
               </p>
             </div>
 
+            <!-- Student Turnout & Confirmed Claims Progress -->
             <div class="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 text-xs">
               <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <div class="text-slate-400 text-[11px] font-semibold">Confirmed Claims</div>
-                <div class="font-bold text-emerald-400 text-sm mt-0.5">${g1Confirmed} Selections</div>
+                <div class="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+                  <span>Student Submissions</span>
+                  <span class="text-emerald-300 font-bold">${g1Pct}%</span>
+                </div>
+                <div class="font-bold text-emerald-400 text-sm mt-0.5">${g1StudentsDone} / ${g1TotalCount} Students</div>
+                <div class="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
+                  <div class="bg-emerald-400 h-1.5 rounded-full transition-all duration-500" style="width: ${g1Pct}%"></div>
+                </div>
               </div>
               <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <div class="text-slate-400 text-[11px] font-semibold">Portal Gateway</div>
-                <div class="font-bold ${isG1Active ? 'text-emerald-300' : 'text-amber-300'} text-sm mt-0.5">
-                  ${isG1Active ? 'OPEN' : 'LOCKED'}
-                </div>
+                <div class="text-slate-400 text-[11px] font-semibold">Course Seats Allocated</div>
+                <div class="font-bold text-emerald-300 text-sm mt-0.5">${g1Confirmed} Selections</div>
+                <div class="text-[10px] text-slate-400 mt-1">${g1TotalCount - g1StudentsDone} students pending</div>
               </div>
             </div>
 
@@ -2554,7 +2673,7 @@ function renderLiveSelectionsList() {
             </div>
           </div>
 
-          <!-- Card 2: Group 2 -->
+          <!-- Card 2: Group B -->
           <div class="bg-gradient-to-br ${isG2Active ? 'from-emerald-950 via-slate-900 to-emerald-950 border-emerald-500/40 shadow-emerald-900/20' : (isG2Paused ? 'from-amber-950 via-slate-900 to-amber-950 border-amber-500/40 shadow-amber-900/20' : 'from-slate-900 via-indigo-950 to-slate-900 border-slate-700')} p-6 rounded-3xl border shadow-xl text-white flex flex-col justify-between space-y-5">
             <div>
               <div class="flex items-center justify-between gap-3">
@@ -2564,14 +2683,29 @@ function renderLiveSelectionsList() {
                     Year ${curYear} &bull; GROUP B
                   </h3>
                 </div>
-                <span class="px-3 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${isG2Active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : (isG2Paused ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : 'bg-slate-700 text-slate-300 border border-slate-600')}">
-                  ${roundG2 ? roundG2.status : 'NOT CONFIGURED'}
-                </span>
+                <div class="flex items-center gap-2">
+                  <button onclick="openLiveRosterModal('Group 2')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg text-[11px] font-bold text-purple-200 transition-all cursor-pointer flex items-center gap-1.5" title="View all enrolled roll numbers and live status">
+                    <i class="fa-solid fa-address-book"></i>
+                    <span>Roll Numbers (${g2CohortText})</span>
+                  </button>
+                  <span class="px-3 py-0.5 rounded-full text-xs font-black uppercase tracking-wider ${isG2Active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : (isG2Paused ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : 'bg-slate-700 text-slate-300 border border-slate-600')}">
+                    ${roundG2 ? roundG2.status : 'NOT CONFIGURED'}
+                  </span>
+                </div>
               </div>
-              <div class="text-xs text-purple-300 font-semibold mt-1">
-                Roll Nos: <strong>${g2RollText}</strong> &bull; Total Cohort: <strong>${g2CohortText}</strong>
+
+              <!-- Live Dynamic Roll Number Cohort Summary -->
+              <div class="text-xs text-purple-200/90 font-medium mt-2 bg-purple-950/40 p-2.5 rounded-xl border border-purple-500/20 flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-400 text-[11px] font-semibold uppercase tracking-wider">Enrolled Roll Numbers</span>
+                  <span class="text-purple-300 font-bold">${g2CohortText}</span>
+                </div>
+                <div class="mono-font text-white font-bold text-[11px] leading-relaxed break-words">
+                  ${g2RollText}
+                </div>
               </div>
-              <p class="text-xs ${isG2Active ? 'text-emerald-200' : 'text-slate-300'} mt-2 leading-relaxed">
+
+              <p class="text-xs ${isG2Active ? 'text-emerald-200' : 'text-slate-300'} mt-2.5 leading-relaxed">
                 ${isG2Active
         ? '🟢 LIVE ACTIVE: GROUP B students can submit choices right now in real time.'
         : (isG2Paused
@@ -2580,16 +2714,22 @@ function renderLiveSelectionsList() {
               </p>
             </div>
 
+            <!-- Student Turnout & Confirmed Claims Progress -->
             <div class="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 text-xs">
               <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <div class="text-slate-400 text-[11px] font-semibold">Confirmed Claims</div>
-                <div class="font-bold text-emerald-400 text-sm mt-0.5">${g2Confirmed} Selections</div>
+                <div class="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+                  <span>Student Submissions</span>
+                  <span class="text-emerald-300 font-bold">${g2Pct}%</span>
+                </div>
+                <div class="font-bold text-emerald-400 text-sm mt-0.5">${g2StudentsDone} / ${g2TotalCount} Students</div>
+                <div class="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
+                  <div class="bg-emerald-400 h-1.5 rounded-full transition-all duration-500" style="width: ${g2Pct}%"></div>
+                </div>
               </div>
               <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
-                <div class="text-slate-400 text-[11px] font-semibold">Portal Gateway</div>
-                <div class="font-bold ${isG2Active ? 'text-emerald-300' : 'text-amber-300'} text-sm mt-0.5">
-                  ${isG2Active ? 'OPEN' : 'LOCKED'}
-                </div>
+                <div class="text-slate-400 text-[11px] font-semibold">Course Seats Allocated</div>
+                <div class="font-bold text-emerald-300 text-sm mt-0.5">${g2Confirmed} Selections</div>
+                <div class="text-[10px] text-slate-400 mt-1">${g2TotalCount - g2StudentsDone} students pending</div>
               </div>
             </div>
 
@@ -2636,122 +2776,250 @@ function renderLiveSelectionsList() {
 
         </div>
 
-        <!-- Live Stream Header with Group Filter Tabs -->
-        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full ${(isG1Active || isG2Active) ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}"></span>
-              <h3 class="text-base font-bold text-slate-900">Live Selections Incoming Stream</h3>
+        <!-- Live Stream Header with Search & Group Filter Tabs -->
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full ${(isG1Active || isG2Active) ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}"></span>
+                <h3 class="text-base font-bold text-slate-900">Live Selections Real-Time Stream</h3>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">Real-time server-side FCFS course allocations. Auto-refreshes every 3.5 seconds.</p>
             </div>
-            <p class="text-xs text-slate-500 mt-0.5">Real-time server-side FCFS course allocations. Auto-refreshes every 3.5 seconds.</p>
+
+            <!-- View Mode Switch: Selections vs Student Roll No Roster -->
+            <div class="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+              <button onclick="setLiveViewMode('SELECTIONS')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${ADMIN_DATA.liveViewMode === 'SELECTIONS' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+                <i class="fa-solid fa-list-check mr-1"></i> Course Claims (${displayedSelections.length})
+              </button>
+              <button onclick="setLiveViewMode('STUDENTS')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${ADMIN_DATA.liveViewMode === 'STUDENTS' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+                <i class="fa-solid fa-users mr-1"></i> Students Roster (${studentAggregates.length})
+              </button>
+            </div>
           </div>
 
-          <!-- Group Filter Pills & Excel Export -->
-          <div class="flex items-center gap-2">
-            <button onclick="filterLiveGroup('ALL')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'ALL' ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-              All Cohorts (${selections.length})
-            </button>
-            <button onclick="filterLiveGroup('Group 1')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'Group 1' ? 'bg-blue-600 text-white shadow-sm' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'}">
-              GROUP A (${g1Confirmed})
-            </button>
-            <button onclick="filterLiveGroup('Group 2')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'Group 2' ? 'bg-purple-600 text-white shadow-sm' : 'bg-purple-50 text-purple-700 hover:bg-purple-100'}">
-              GROUP B (${g2Confirmed})
-            </button>
-            <button onclick="downloadReportExcel('selections')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer">
-              <i class="fa-solid fa-file-excel"></i>
-              <span>Export Excel</span>
-            </button>
-            <button onclick="downloadReportExcel('unselected')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Download Excel sheet of students who have not selected faculty or incomplete selections">
-              <i class="fa-solid fa-user-xmark"></i>
-              <span>Export Pending Students</span>
-            </button>
-            <button onclick="openClearSelectionsModal()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Reset and clear selections for a new trial run">
-              <i class="fa-solid fa-rotate-left"></i>
-              <span>Clear Selections</span>
-            </button>
+          <!-- Controls Bar: Search by Roll No + Group Filters + Excel Exports -->
+          <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            
+            <!-- Real-time Roll No / Student Name Search -->
+            <div class="relative flex-1 max-w-md">
+              <span class="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 pointer-events-none">
+                <i class="fa-solid fa-search text-xs"></i>
+              </span>
+              <input type="text" id="live-selection-search" 
+                     placeholder="Search by Roll No, Student Name, or Faculty..." 
+                     value="${escapeQuote(ADMIN_DATA.liveSearchTerm || '')}"
+                     oninput="handleLiveSearchInput(event)"
+                     class="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none transition">
+              ${ADMIN_DATA.liveSearchTerm ? `
+                <button onclick="clearLiveSearch()" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer">
+                  <i class="fa-solid fa-xmark text-xs"></i>
+                </button>
+              ` : ''}
+            </div>
+
+            <!-- Group Filter Pills & Action Buttons -->
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="filterLiveGroup('ALL')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'ALL' ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                All Cohorts (${selections.length})
+              </button>
+              <button onclick="filterLiveGroup('Group 1')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'Group 1' ? 'bg-blue-600 text-white shadow-sm' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'}">
+                GROUP A (${g1Confirmed})
+              </button>
+              <button onclick="filterLiveGroup('Group 2')" class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${activeFilter === 'Group 2' ? 'bg-purple-600 text-white shadow-sm' : 'bg-purple-50 text-purple-700 hover:bg-purple-100'}">
+                GROUP B (${g2Confirmed})
+              </button>
+              <button onclick="downloadReportExcel('selections')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Download Excel report of confirmed selections">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>Export Excel</span>
+              </button>
+              <button onclick="downloadReportExcel('unselected')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Download Excel sheet of students who have not selected faculty">
+                <i class="fa-solid fa-user-xmark"></i>
+                <span>Pending Students</span>
+              </button>
+              <button onclick="openClearSelectionsModal()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Reset and clear selections for a new trial run">
+                <i class="fa-solid fa-rotate-left"></i>
+                <span>Clear</span>
+              </button>
+            </div>
           </div>
         </div>
 
+        <!-- Main Live Content: Switchable between Selections Table and Student Roster Table -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
-                <tr>
-                  <th class="py-3.5 px-6">Student</th>
-                  <th class="py-3.5 px-6">Cohort</th>
-                  <th class="py-3.5 px-6">Subject</th>
-                  <th class="py-3.5 px-6">Assigned Faculty</th>
-                  <th class="py-3.5 px-6">Server Timestamp</th>
-                  <th class="py-3.5 px-6">Status</th>
-                  <th class="py-3.5 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${displayedSelections.length === 0 ? `
+          ${ADMIN_DATA.liveViewMode === 'STUDENTS' ? `
+            <!-- View Mode: Per-Student Aggregate Roster -->
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
                   <tr>
-                    <td colspan="7" class="py-16 text-center text-slate-400">
-                      <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400 text-lg mb-2">
-                        <i class="fa-solid fa-satellite-dish"></i>
-                      </div>
-                      <div class="font-bold text-slate-700">No Selections Recorded Yet for ${activeFilter === 'ALL' ? 'Any Group' : (activeFilter === 'Group 1' ? 'GROUP A' : (activeFilter === 'Group 2' ? 'GROUP B' : activeFilter))}</div>
-                      <div class="text-xs text-slate-400 mt-0.5">As students confirm faculty selections, they will appear here in real time.</div>
-                    </td>
+                    <th class="py-3.5 px-6">Roll Number</th>
+                    <th class="py-3.5 px-6">Student Name</th>
+                    <th class="py-3.5 px-6">Cohort</th>
+                    <th class="py-3.5 px-6">Selected Courses & Faculty</th>
+                    <th class="py-3.5 px-6 text-center">Status</th>
                   </tr>
-                ` : displayedSelections.map(s => `
-                  <tr class="hover:bg-slate-50/80 transition-colors">
-                    <td class="py-3.5 px-6">
-                      <div class="font-bold text-slate-900">${s.student_name}</div>
-                      <div class="mono-font text-[11px] text-blue-600 font-semibold">${s.student_reg_no}</div>
-                    </td>
-                    <td class="py-3.5 px-6">
-                      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${s.student_section === 'Group 1' ? 'bg-blue-100 text-blue-800 border border-blue-200' : (s.student_section === 'Group 2' ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-slate-100 text-slate-700')}">
-                        ${(s.student_section === 'Group 1' || s.student_section === 'A' || s.student_section === 'Group A') ? 'GROUP A' : ((s.student_section === 'Group 2' || s.student_section === 'B' || s.student_section === 'Group B') ? 'GROUP B' : s.student_section)}
-                      </span>
-                    </td>
-                    <td class="py-3.5 px-6">
-                      <div class="font-bold text-slate-900">${s.subject_name}</div>
-                      <div class="mono-font text-[11px] text-slate-500">${s.subject_code}</div>
-                    </td>
-                    <td class="py-3.5 px-6">
-                      <div class="font-bold text-slate-900">${s.faculty_name}</div>
-                      <div class="text-[11px] text-slate-500">${s.faculty_designation}</div>
-                    </td>
-                    <td class="py-3.5 px-6 mono-font text-[11px] text-slate-600">
-                      ${new Date(s.reserved_at).toLocaleString()}
-                    </td>
-                    <td class="py-3.5 px-6">
-                      ${s.status === 'CONFIRMED' ? `
-                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                          CONFIRMED
-                        </span>
-                      ` : `
-                        <div>
-                          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
-                            CANCELLED
-                          </span>
-                          <div class="text-[10px] text-slate-500 mt-1 max-w-xs truncate" title="${s.cancellation_reason}">
-                            Reason: "${s.cancellation_reason}"
-                          </div>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${studentAggregates.length === 0 ? `
+                    <tr>
+                      <td colspan="5" class="py-16 text-center text-slate-400">
+                        <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400 text-lg mb-2">
+                          <i class="fa-solid fa-user-slash"></i>
                         </div>
-                      `}
-                    </td>
-                    <td class="py-3.5 px-6 text-right">
-                      ${s.status === 'CONFIRMED' ? `
-                        <button onclick="openCancelSelectionModal(${s.id}, '${escapeQuote(s.student_name)}', '${escapeQuote(s.student_reg_no)}', '${escapeQuote(s.faculty_name)}', '${escapeQuote(s.subject_code)}')" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold transition-colors">
-                          Cancel Selection
-                        </button>
-                      ` : `
-                        <span class="text-slate-400 text-xs italic">Cancelled</span>
-                      `}
-                    </td>
+                        <div class="font-bold text-slate-700">No students matched search criteria</div>
+                        <div class="text-xs text-slate-400 mt-0.5">Try searching with a different Roll Number or clear the search filter.</div>
+                      </td>
+                    </tr>
+                  ` : studentAggregates.map(stu => `
+                    <tr class="hover:bg-slate-50/80 transition-colors">
+                      <td class="py-3.5 px-6">
+                        <span class="mono-font font-black text-sm text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/80">
+                          ${stu.reg_no}
+                        </span>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        <div class="font-bold text-slate-900">${stu.name}</div>
+                        <div class="text-[11px] text-slate-400">${stu.email || `${stu.reg_no.toLowerCase()}@rgmcet.edu.in`}</div>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${(stu.section === 'Group 1' || stu.section === 'Group A') ? 'bg-blue-100 text-blue-800 border border-blue-200' : 'bg-purple-100 text-purple-800 border border-purple-200'}">
+                          ${(stu.section === 'Group 1' || stu.section === 'Group A') ? 'GROUP A' : 'GROUP B'}
+                        </span>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        ${stu.selections && stu.selections.length > 0 ? `
+                          <div class="space-y-1">
+                            ${stu.selections.map(sel => `
+                              <div class="inline-flex items-center gap-1.5 px-2 py-0.5 mr-1 mb-1 bg-slate-50 border border-slate-200 rounded text-[11px]">
+                                <span class="font-semibold text-slate-700">${sel.subject_name}:</span>
+                                <span class="font-bold text-emerald-700">${sel.faculty_name}</span>
+                              </div>
+                            `).join('')}
+                          </div>
+                        ` : `
+                          <span class="text-amber-600 font-semibold italic text-[11px] flex items-center gap-1">
+                            <i class="fa-solid fa-clock"></i> No faculty selected yet (Pending)
+                          </span>
+                        `}
+                      </td>
+                      <td class="py-3.5 px-6 text-center">
+                        ${stu.isComplete ? `
+                          <span class="px-3 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            COMPLETE (${stu.selectionCount}/4)
+                          </span>
+                        ` : (stu.selectionCount > 0 ? `
+                          <span class="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                            PARTIAL (${stu.selectionCount}/4)
+                          </span>
+                        ` : `
+                          <span class="px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-300">
+                            PENDING (0/4)
+                          </span>
+                        `)}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : `
+            <!-- View Mode: Course Claims Real-Time Stream -->
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
+                  <tr>
+                    <th class="py-3.5 px-6">Student (Roll No)</th>
+                    <th class="py-3.5 px-6">Cohort</th>
+                    <th class="py-3.5 px-6">Subject</th>
+                    <th class="py-3.5 px-6">Assigned Faculty</th>
+                    <th class="py-3.5 px-6">Server Timestamp</th>
+                    <th class="py-3.5 px-6">Status</th>
+                    <th class="py-3.5 px-6 text-right">Actions</th>
                   </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${displayedSelections.length === 0 ? `
+                    <tr>
+                      <td colspan="7" class="py-16 text-center text-slate-400">
+                        <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400 text-lg mb-2">
+                          <i class="fa-solid fa-satellite-dish"></i>
+                        </div>
+                        <div class="font-bold text-slate-700">No Selections Found for ${activeFilter === 'ALL' ? 'Any Group' : (activeFilter === 'Group 1' ? 'GROUP A' : (activeFilter === 'Group 2' ? 'GROUP B' : activeFilter))} ${rawSearch ? `matching "${rawSearch}"` : ''}</div>
+                        <div class="text-xs text-slate-400 mt-0.5">As students confirm faculty selections, they will appear here in real time.</div>
+                      </td>
+                    </tr>
+                  ` : displayedSelections.map(s => `
+                    <tr class="hover:bg-slate-50/80 transition-colors">
+                      <td class="py-3.5 px-6">
+                        <div class="flex items-center gap-2">
+                          <span class="mono-font font-black text-xs text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            ${s.student_reg_no}
+                          </span>
+                          <span class="font-bold text-slate-900">${s.student_name}</span>
+                        </div>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${(s.student_section === 'Group 1' || s.student_section === 'Group A') ? 'bg-blue-100 text-blue-800 border border-blue-200' : 'bg-purple-100 text-purple-800 border border-purple-200'}">
+                          ${(s.student_section === 'Group 1' || s.student_section === 'Group A') ? 'GROUP A' : 'GROUP B'}
+                        </span>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        <div class="font-bold text-slate-900">${s.subject_name}</div>
+                        <div class="mono-font text-[11px] text-slate-500">${s.subject_code}</div>
+                      </td>
+                      <td class="py-3.5 px-6">
+                        <div class="font-bold text-slate-900">${s.faculty_name}</div>
+                        <div class="text-[11px] text-slate-500">${s.faculty_designation}</div>
+                      </td>
+                      <td class="py-3.5 px-6 mono-font text-[11px] text-slate-600">
+                        ${new Date(s.reserved_at).toLocaleString()}
+                      </td>
+                      <td class="py-3.5 px-6">
+                        ${s.status === 'CONFIRMED' ? `
+                          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                            CONFIRMED
+                          </span>
+                        ` : `
+                          <div>
+                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+                              CANCELLED
+                            </span>
+                            <div class="text-[10px] text-slate-500 mt-1 max-w-xs truncate" title="${s.cancellation_reason}">
+                              Reason: "${s.cancellation_reason}"
+                            </div>
+                          </div>
+                        `}
+                      </td>
+                      <td class="py-3.5 px-6 text-right">
+                        ${s.status === 'CONFIRMED' ? `
+                          <button onclick="openCancelSelectionModal(${s.id}, '${escapeQuote(s.student_name)}', '${escapeQuote(s.student_reg_no)}', '${escapeQuote(s.faculty_name)}', '${escapeQuote(s.subject_code)}')" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold transition-colors">
+                            Cancel Selection
+                          </button>
+                        ` : `
+                          <span class="text-slate-400 text-xs italic">Cancelled</span>
+                        `}
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
         </div>
       </div>
     `;
+
+    // Seamlessly restore focus and cursor position in live search input across 3.5s polling cycles
+    if (isSearchFocused) {
+      const newSearchEl = document.getElementById('live-selection-search');
+      if (newSearchEl) {
+        newSearchEl.focus();
+        if (cursorStart !== null && cursorEnd !== null) {
+          newSearchEl.setSelectionRange(cursorStart, cursorEnd);
+        }
+      }
+    }
   } catch (renderErr) {
     console.error('Error rendering live selections:', renderErr);
     const container = document.getElementById('admin-tab-content');
@@ -2766,6 +3034,172 @@ function renderLiveSelectionsList() {
     }
   }
 }
+
+// Modal showing full Cohort Roll Numbers & Live Selection Status
+function openLiveRosterModal(groupKey) {
+  const isG1 = groupKey === 'Group 1' || groupKey === 'Group A';
+  const groupLabel = isG1 ? 'GROUP A' : 'GROUP B';
+  const curYear = parseInt(ADMIN_DATA.liveYearFilter, 10) || 3;
+  const isTarget = isG1 ? (s => s.section === 'Group 1' || s.section === 'Group A') : (s => s.section === 'Group 2' || s.section === 'Group B');
+  const students = (ADMIN_DATA.students || []).filter(s => s.academic_year === curYear && isTarget(s));
+  const selections = ADMIN_DATA.selections || [];
+
+  const rosterItems = students.map(s => {
+    const sSels = selections.filter(sel => sel.student_id === s.id && sel.status === 'CONFIRMED');
+    return {
+      id: s.id,
+      reg_no: s.reg_no.trim().toUpperCase(),
+      name: s.name.trim(),
+      selections: sSels,
+      isConfirmed: sSels.length >= 4,
+      count: sSels.length
+    };
+  }).sort((a, b) => a.reg_no.localeCompare(b.reg_no));
+
+  const totalCount = rosterItems.length;
+  const confirmedCount = rosterItems.filter(r => r.isConfirmed).length;
+  const pendingCount = totalCount - confirmedCount;
+
+  openModal({
+    title: `<div class="flex items-center gap-2.5"><i class="fa-solid fa-address-book text-blue-600"></i><span>${groupLabel} Cohort Roll Numbers Roster (${totalCount} Students)</span></div>`,
+    maxWidth: 'max-w-4xl',
+    body: `
+      <div class="space-y-4 text-xs">
+        <!-- Roster Summary Counters & Actions -->
+        <div class="grid grid-cols-3 gap-3">
+          <div class="bg-blue-50 border border-blue-200 p-3 rounded-xl text-center">
+            <div class="text-[11px] font-semibold text-blue-700 uppercase tracking-wider">Total Roll Numbers</div>
+            <div class="text-xl font-black text-blue-900 mt-0.5">${totalCount}</div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-center">
+            <div class="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">Selections Completed</div>
+            <div class="text-xl font-black text-emerald-900 mt-0.5">${confirmedCount}</div>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 p-3 rounded-xl text-center">
+            <div class="text-[11px] font-semibold text-amber-700 uppercase tracking-wider">Selections Pending</div>
+            <div class="text-xl font-black text-amber-900 mt-0.5">${pendingCount}</div>
+          </div>
+        </div>
+
+        <!-- Filter & Search Controls within Modal -->
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+          <div class="relative w-full sm:w-72">
+            <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+              <i class="fa-solid fa-search"></i>
+            </span>
+            <input type="text" id="roster-modal-search" oninput="filterRosterModalRows()" placeholder="Search Roll No or Student Name..." class="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <div class="flex items-center gap-2 self-end sm:self-auto">
+            <button onclick="copyPendingRollNumbers('${groupKey}')" class="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-bold flex items-center gap-1.5 transition-all cursor-pointer">
+              <i class="fa-solid fa-copy"></i>
+              <span>Copy Pending Roll Nos (${pendingCount})</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Roster Table -->
+        <div class="max-h-96 overflow-y-auto rounded-xl border border-slate-200">
+          <table class="w-full text-left">
+            <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200 sticky top-0">
+              <tr>
+                <th class="py-2.5 px-4">#</th>
+                <th class="py-2.5 px-4">Roll Number</th>
+                <th class="py-2.5 px-4">Student Name</th>
+                <th class="py-2.5 px-4">Live Status</th>
+                <th class="py-2.5 px-4">Faculty Selections</th>
+              </tr>
+            </thead>
+            <tbody id="roster-modal-tbody" class="divide-y divide-slate-100">
+              ${rosterItems.map((item, idx) => `
+                <tr class="roster-row hover:bg-slate-50/80 transition-colors" data-search="${item.reg_no} ${item.name.toUpperCase()}">
+                  <td class="py-2 px-4 text-slate-400 font-mono">${idx + 1}</td>
+                  <td class="py-2 px-4">
+                    <span class="mono-font font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                      ${item.reg_no}
+                    </span>
+                  </td>
+                  <td class="py-2 px-4 font-bold text-slate-900">${item.name}</td>
+                  <td class="py-2 px-4">
+                    ${item.isConfirmed ? `
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        CONFIRMED (4/4)
+                      </span>
+                    ` : (item.count > 0 ? `
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                        PARTIAL (${item.count}/4)
+                      </span>
+                    ` : `
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-300">
+                        PENDING (0/4)
+                      </span>
+                    `)}
+                  </td>
+                  <td class="py-2 px-4 text-[11px] text-slate-600">
+                    ${item.selections.length > 0 ? item.selections.map(s => s.faculty_name).join(', ') : '<span class="text-slate-400 italic">None selected</span>'}
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `,
+    footer: `
+      <div class="flex items-center justify-between w-full">
+        <span class="text-xs text-slate-500 font-medium">${groupLabel} Cohort Total: <strong>${totalCount} Students</strong></span>
+        <button onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs">Close</button>
+      </div>
+    `
+  });
+}
+
+function filterRosterModalRows() {
+  const input = document.getElementById('roster-modal-search');
+  if (!input) return;
+  const q = (input.value || '').trim().toUpperCase();
+  const rows = document.querySelectorAll('#roster-modal-tbody tr.roster-row');
+  rows.forEach(r => {
+    const s = (r.getAttribute('data-search') || '').toUpperCase();
+    r.style.display = (!q || s.includes(q)) ? '' : 'none';
+  });
+}
+
+function copyPendingRollNumbers(groupKey) {
+  const isG1 = groupKey === 'Group 1' || groupKey === 'Group A';
+  const curYear = parseInt(ADMIN_DATA.liveYearFilter, 10) || 3;
+  const isTarget = isG1 ? (s => s.section === 'Group 1' || s.section === 'Group A') : (s => s.section === 'Group 2' || s.section === 'Group B');
+  const students = (ADMIN_DATA.students || []).filter(s => s.academic_year === curYear && isTarget(s));
+  const selections = ADMIN_DATA.selections || [];
+
+  const pendingRegs = students.filter(s => {
+    const selCount = selections.filter(sel => sel.student_id === s.id && sel.status === 'CONFIRMED').length;
+    return selCount < 4;
+  }).map(s => s.reg_no.trim().toUpperCase());
+
+  if (pendingRegs.length === 0) {
+    showToast('All students in this cohort have already completed their selections!', 'success');
+    return;
+  }
+
+  const textToCopy = pendingRegs.join(', ');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(textToCopy).then(() => {
+      showToast(`Copied ${pendingRegs.length} pending Roll Numbers to clipboard!`, 'success');
+    }).catch(() => {
+      prompt('Copy pending roll numbers:', textToCopy);
+    });
+  } else {
+    prompt('Copy pending roll numbers:', textToCopy);
+  }
+}
+
+window.handleLiveSearchInput = handleLiveSearchInput;
+window.clearLiveSearch = clearLiveSearch;
+window.setLiveViewMode = setLiveViewMode;
+window.openLiveRosterModal = openLiveRosterModal;
+window.filterRosterModalRows = filterRosterModalRows;
+window.copyPendingRollNumbers = copyPendingRollNumbers;
+window.renderLiveSelectionsList = renderLiveSelectionsList;
 
 function changeLiveRound(roundId) {
   ADMIN_DATA.selectedLiveRoundId = parseInt(roundId, 10);

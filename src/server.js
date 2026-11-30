@@ -1,7 +1,19 @@
-const express = require('express');
-const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+
+// Ensure Node.js >= 22.5 is used for built-in node:sqlite (DatabaseSync)
+const [nodeMajor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 && require.main === module) {
+  const localNode = path.join(__dirname, '../.bin/node.exe');
+  if (fs.existsSync(localNode)) {
+    const { spawnSync } = require('child_process');
+    const res = spawnSync(localNode, [__filename, ...process.argv.slice(2)], { stdio: 'inherit' });
+    process.exit(res.status ?? 0);
+  }
+}
+
+const express = require('express');
+const cors = require('cors');
 
 // Ensure database is initialized and auto-seeded
 const { db } = require('./config/database');

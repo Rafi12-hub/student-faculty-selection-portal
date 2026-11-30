@@ -232,14 +232,14 @@ function switchLoginRole(role) {
     tabStudent.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 bg-white text-blue-600 shadow-sm';
     tabAdmin.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 text-slate-600 hover:text-slate-900';
     labelUsername.textContent = 'Registration Number or College Email';
-    inputUsername.placeholder = 'e.g. 24091A0501 or 24091a0501@rgmcet.edu.in';
+    inputUsername.placeholder = 'e.g. 24091A3301 or 24091a3301@rgmcet.edu.in';
     iconUsername.className = 'fa-solid fa-id-card';
     helpText.innerHTML = 'Students log in with their Reg No or College Email (<span class="mono-font text-blue-600">regno@rgmcet.edu.in</span>). Password is your Reg No.';
   } else {
     tabAdmin.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 bg-white text-blue-600 shadow-sm';
     tabStudent.className = 'py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 text-slate-600 hover:text-slate-900';
     labelUsername.textContent = 'Admin Email / Username';
-    inputUsername.placeholder = 'e.g. cse@rgmcet.edu.in';
+    inputUsername.placeholder = 'e.g. cseaiml@rgmcet.edu.in';
     iconUsername.className = 'fa-solid fa-user-shield';
     helpText.textContent = 'Administrator account manages all faculty, courses, students, and seating capacities.';
   }
@@ -247,8 +247,8 @@ function switchLoginRole(role) {
 
 function fillAdminCredentials() {
   switchLoginRole('ADMIN');
-  document.getElementById('login-username').value = 'cse@rgmcet.edu.in';
-  document.getElementById('login-password').value = 'deptcse';
+  document.getElementById('login-username').value = 'cseaiml@rgmcet.edu.in';
+  document.getElementById('login-password').value = 'deptaiml';
 }
 
 async function handleLoginSubmit(e) {

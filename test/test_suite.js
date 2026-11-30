@@ -1,3 +1,17 @@
+const path = require('path');
+const fs = require('fs');
+
+// Ensure Node.js >= 22.5 is used for built-in node:sqlite (DatabaseSync)
+const [nodeMajor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 && require.main === module) {
+  const localNode = path.join(__dirname, '../.bin/node.exe');
+  if (fs.existsSync(localNode)) {
+    const { spawnSync } = require('child_process');
+    const res = spawnSync(localNode, [__filename, ...process.argv.slice(2)], { stdio: 'inherit' });
+    process.exit(res.status ?? 0);
+  }
+}
+
 const { db, withTransaction } = require('../src/config/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -91,7 +105,7 @@ async function runTests() {
     console.log('\n--- 3. Testing Admin Login ---');
     const adminLoginRes = await request('/api/auth/login', {
       method: 'POST',
-      body: { username: 'cse@rgmcet.edu.in', password: 'deptcse', role: 'ADMIN' }
+      body: { username: 'cseaiml@rgmcet.edu.in', password: 'deptaiml', role: 'ADMIN' }
     });
     assert(adminLoginRes.status === 200 && adminLoginRes.data.success, 'Admin logs in successfully with default credentials');
     adminToken = adminLoginRes.data.token;
