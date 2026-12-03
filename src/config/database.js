@@ -23,7 +23,7 @@ function initDatabase() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('ADMIN', 'STUDENT')),
+      role TEXT NOT NULL CHECK(role IN ('ADMIN', 'STUDENT', 'FACULTY')),
       created_at TEXT NOT NULL
     );
 
@@ -198,6 +198,44 @@ function initDatabase() {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Migration: Ensure users table CHECK constraint allows FACULTY role
+  try {
+    const usersTableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+    if (usersTableInfo && usersTableInfo.sql && !usersTableInfo.sql.includes('FACULTY')) {
+      db.exec('PRAGMA foreign_keys = OFF;');
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        db.exec(`
+          CREATE TABLE users_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('ADMIN', 'STUDENT', 'FACULTY')),
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO users_new (id, username, password_hash, role, created_at)
+          SELECT id, username, password_hash, role, created_at FROM users;
+          DROP TABLE users;
+          ALTER TABLE users_new RENAME TO users;
+        `);
+        db.exec('COMMIT;');
+        console.log('[DB Migration] Upgraded users table to support FACULTY role.');
+      } catch (migErr) {
+        db.exec('ROLLBACK;');
+        throw migErr;
+      } finally {
+        db.exec('PRAGMA foreign_keys = ON;');
+      }
+    }
+  } catch (e) {
+    console.error('[DB Migration] users table migration error:', e);
+  }
+
+  // Migration: Add user_id to faculty table
+  try {
+    db.prepare("ALTER TABLE faculty ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL").run();
+  } catch (e) {}
 
   // Migration: Add elective_group and parent_subject_id to subjects table
   try {

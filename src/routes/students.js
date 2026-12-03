@@ -7,10 +7,16 @@ const { logAudit } = require('../middleware/audit');
 
 function normalizeSection(sec) {
   if (!sec) return 'Group 1';
-  const s = sec.trim();
-  if (/^group\s*1/i.test(s) || s === '1' || s === 'A') return 'Group 1';
-  if (/^group\s*(2|b)/i.test(s) || s === '2' || s === 'B') return 'Group 2';
+  const s = String(sec).trim();
+  if (/^group[\s_-]*(1|a)$/i.test(s) || /^1$/i.test(s) || /^a$/i.test(s)) return 'Group 1';
+  if (/^group[\s_-]*(2|b)$/i.test(s) || /^2$/i.test(s) || /^b$/i.test(s)) return 'Group 2';
   return s;
+}
+
+function isValidGroupValue(sec) {
+  if (!sec) return false;
+  const s = String(sec).trim();
+  return /^(group[\s_-]*(1|2|a|b)|1|2|a|b)$/i.test(s);
 }
 
 router.use(authenticateToken);
@@ -219,21 +225,32 @@ router.post('/bulk', requireAdmin, (req, res) => {
     withTransaction(() => {
       for (let i = 0; i < students.length; i++) {
         const item = students[i];
-        if (!item.reg_no || !item.name || !item.academic_year || !item.semester || !item.section) {
-          errors.push(`Row ${i + 1}: Missing mandatory fields.`);
+        if (!item.reg_no || !String(item.reg_no).trim() || !item.name || !String(item.name).trim() || !item.academic_year || !item.semester || !item.section) {
+          errors.push(`Row ${i + 1}: Missing mandatory fields (reg_no, name, academic_year, semester, group).`);
           continue;
         }
 
-        const cleanRegNo = item.reg_no.trim().toUpperCase();
+        if (!isValidGroupValue(item.section)) {
+          errors.push(`Row ${i + 1}: Invalid group "${item.section}". Must be Group A or Group B.`);
+          continue;
+        }
+
+        const cleanRegNo = String(item.reg_no).trim().toUpperCase();
         const existing = db.prepare('SELECT id FROM students WHERE UPPER(reg_no) = ?').get(cleanRegNo);
-        if (existing) {
+        const existingUser = db.prepare('SELECT id FROM users WHERE UPPER(username) = ?').get(cleanRegNo);
+        if (existing || existingUser) {
           errors.push(`Row ${i + 1}: Registration Number "${cleanRegNo}" already exists.`);
           continue;
         }
 
-        const defaultPassword = item.password && item.password.trim() ? item.password.trim() : cleanRegNo;
-        const passwordHash = bcrypt.hashSync(defaultPassword, 10);
+        const rawPassword = item.password !== undefined && item.password !== null && String(item.password).trim()
+          ? String(item.password).trim()
+          : cleanRegNo;
+        const passwordHash = bcrypt.hashSync(rawPassword, 8);
         const now = new Date().toISOString();
+        const email = item.email && String(item.email).trim()
+          ? String(item.email).trim().toLowerCase()
+          : `${cleanRegNo.toLowerCase()}@rgmcet.edu.in`;
 
         const userRes = db.prepare(`
           INSERT INTO users (username, password_hash, role, created_at)
@@ -247,16 +264,16 @@ router.post('/bulk', requireAdmin, (req, res) => {
         `).run(
           userRes.lastInsertRowid,
           cleanRegNo,
-          item.name.trim(),
+          String(item.name).trim(),
           parseInt(item.academic_year, 10),
           parseInt(item.semester, 10),
           normalizeSection(item.section),
-          item.email ? item.email.trim() : null,
-          item.phone ? item.phone.trim() : null,
+          email,
+          item.phone ? String(item.phone).trim() : null,
           now
         );
 
-        inserted.push({ id: studentRes.lastInsertRowid, reg_no: cleanRegNo, name: item.name });
+        inserted.push({ id: studentRes.lastInsertRowid, reg_no: cleanRegNo, name: String(item.name).trim() });
       }
     });
 

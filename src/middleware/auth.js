@@ -17,8 +17,8 @@ function authenticateToken(req, res, next) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     
-    // Strict verification: only ADMIN and STUDENT allowed
-    if (decoded.role !== 'ADMIN' && decoded.role !== 'STUDENT') {
+    // Strict verification: ADMIN, STUDENT, and FACULTY allowed
+    if (decoded.role !== 'ADMIN' && decoded.role !== 'STUDENT' && decoded.role !== 'FACULTY') {
       return res.status(403).json({ success: false, message: 'Invalid role. Access denied.' });
     }
 
@@ -44,6 +44,21 @@ function authenticateToken(req, res, next) {
         return res.status(403).json({ success: false, message: 'Student account is currently inactive.' });
       }
       req.student = student;
+    } else if (user.role === 'FACULTY') {
+      let faculty = db.prepare('SELECT * FROM faculty WHERE user_id = ?').get(user.id);
+      if (!faculty) {
+        faculty = db.prepare('SELECT * FROM faculty WHERE UPPER(faculty_code) = UPPER(?)').get(user.username);
+        if (faculty) {
+          db.prepare('UPDATE faculty SET user_id = ? WHERE id = ?').run(user.id, faculty.id);
+        }
+      }
+      if (!faculty) {
+        return res.status(403).json({ success: false, message: 'Associated faculty profile not found.' });
+      }
+      if (faculty.status === 'INACTIVE') {
+        return res.status(403).json({ success: false, message: 'Faculty account is currently inactive.' });
+      }
+      req.faculty = faculty;
     }
 
     next();
@@ -63,10 +78,12 @@ function requireRole(role) {
 
 const requireAdmin = requireRole('ADMIN');
 const requireStudent = requireRole('STUDENT');
+const requireFaculty = requireRole('FACULTY');
 
 module.exports = {
   JWT_SECRET,
   authenticateToken,
   requireAdmin,
-  requireStudent
+  requireStudent,
+  requireFaculty
 };

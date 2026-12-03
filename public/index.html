@@ -95,7 +95,7 @@
         </div>
 
         <div class="p-6 sm:p-8">
-          <!-- Role Selector Tabs: Strictly ADMIN and STUDENT -->
+          <!-- Role Selector Tabs: STUDENT and ADMIN (Faculty also signs in via Administrator) -->
           <div class="grid grid-cols-2 p-1 bg-slate-100 rounded-xl mb-6">
             <button id="tab-student" onclick="switchLoginRole('STUDENT')" class="py-2.5 text-sm font-semibold rounded-lg transition-all flex items-center justify-center gap-2 bg-white text-blue-600 shadow-sm">
               <i class="fa-solid fa-user-graduate"></i>
@@ -229,6 +229,123 @@
       </div>
     </div>
 
+    <!-- 2.5 FACULTY PORTAL VIEW -->
+    <div id="view-faculty" class="hidden space-y-6">
+      <!-- Faculty Profile Header Banner -->
+      <div class="bg-gradient-to-r from-slate-900 via-indigo-900 to-blue-900 rounded-2xl p-6 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div class="flex items-center gap-4">
+          <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center border border-white/20 text-white text-2xl font-bold shadow-inner">
+            <i class="fa-solid fa-chalkboard-user"></i>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 id="fac-disp-name" class="text-xl font-bold tracking-tight">Faculty Name</h2>
+              <span id="fac-disp-code" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/25 text-blue-200 border border-blue-400/30 mono-font">FAC_CODE</span>
+            </div>
+            <p class="text-sm text-blue-200 mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span><i class="fa-solid fa-award mr-1 opacity-75"></i> <strong id="fac-disp-designation" class="text-white"></strong></span>
+              <span><i class="fa-solid fa-graduation-cap mr-1 opacity-75"></i> <span id="fac-disp-qualification" class="text-blue-100"></span></span>
+              <span><i class="fa-solid fa-brain mr-1 opacity-75"></i> <span id="fac-disp-specialization" class="text-blue-100"></span></span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Live Monitoring Badge -->
+        <div class="bg-white/10 border border-white/15 backdrop-blur-md rounded-xl p-3 text-left md:text-right">
+          <div class="text-xs uppercase tracking-wider text-emerald-300 font-semibold flex items-center md:justify-end gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span>Live Selection Monitor</span>
+          </div>
+          <div id="fac-last-updated" class="text-xs text-blue-100 mt-0.5">Auto-refreshing every 3.5s</div>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div id="fac-kpi-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <!-- Rendered dynamically by faculty.js -->
+      </div>
+
+      <!-- Assigned Subjects & Seat Fill Progress -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Your Assigned Subjects &amp; Live Seat Occupancy</h3>
+            <p class="text-xs text-slate-500">Click any subject card to filter the live student list below, or export its roster directly.</p>
+          </div>
+          <button onclick="resetFacultyFilters()" class="text-xs font-semibold px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors self-start sm:self-auto">
+            Show All Subjects
+          </button>
+        </div>
+        <div id="fac-mappings-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <!-- Rendered dynamically by faculty.js -->
+        </div>
+      </div>
+
+      <!-- Live Student Selections & Export Panel -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-base font-bold text-slate-900">Live Selected Students</h3>
+              <span id="fac-live-count-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-700">0</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">Real-time list of students who have confirmed you as their faculty.</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="toggleFacultyLivePolling()" id="fac-live-toggle-btn" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Live: ON</span>
+            </button>
+            <button onclick="refreshFacultyLiveSelections(true)" class="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-rotate"></i>
+              <span>Refresh</span>
+            </button>
+            <button onclick="exportFacultyStudentsCSV()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-2 transition-colors">
+              <i class="fa-solid fa-file-csv"></i>
+              <span>Export CSV</span>
+            </button>
+            <button onclick="exportFacultyStudentsWord()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-2 transition-colors">
+              <i class="fa-solid fa-file-word"></i>
+              <span>Download Word</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Filters Bar -->
+        <div class="p-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Filter by Subject / Cohort</label>
+            <select id="fac-filter-mapping" onchange="onFacultyFilterChange()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">All Assigned Subjects</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Filter by Student Group</label>
+            <select id="fac-filter-group" onchange="onFacultyFilterChange()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">All Groups</option>
+              <option value="Group 1">Group 1 (Group A)</option>
+              <option value="Group 2">Group 2 (Group B)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Search Student</label>
+            <div class="relative">
+              <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                <i class="fa-solid fa-magnifying-glass text-xs"></i>
+              </span>
+              <input type="text" id="fac-search-input" oninput="onFacultySearchInput(event)" placeholder="Search Reg No, Name, or Email..." class="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+          </div>
+        </div>
+
+        <!-- Table Container -->
+        <div id="fac-selections-table" class="overflow-x-auto">
+          <!-- Rendered dynamically by faculty.js -->
+        </div>
+      </div>
+    </div>
+
     <!-- 3. ADMINISTRATOR PORTAL VIEW -->
     <div id="view-admin" class="hidden space-y-6">
       <!-- Admin Top Nav Bar with Open Electives Management -->
@@ -290,7 +407,7 @@
     <div class="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-700">FSSP</span> &bull; 
-        <span>Two Roles Architecture: Admin & Student</span>
+        <span>Three Roles Architecture: Admin, Faculty &amp; Student</span>
       </div>
       <div class="text-slate-400">
         Server-side First-Come First-Served Course Selection Authority
@@ -298,12 +415,16 @@
     </div>
   </footer>
 
-  <!-- html2canvas for High-Quality Confirmation Card Screenshot -->
+  <!-- html2canvas, jsPDF & SheetJS (Excel) for High-Quality Imports & Exports -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
   <!-- App Scripts -->
-  <script src="/js/app.js?v=6.4"></script>
+  <script src="/js/app.js?v=6.6"></script>
   <script src="/js/student.js?v=6.4"></script>
-  <script src="/js/admin.js?v=6.4"></script>
+  <script src="/js/faculty.js?v=1.2"></script>
+  <script src="/js/admin.js?v=6.6"></script>
 </body>
 </html>

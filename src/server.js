@@ -50,6 +50,7 @@ app.use(express.static(path.join(__dirname, '../public')));
 // API Routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/faculty', require('./routes/faculty'));
+app.use('/api/faculty-portal', require('./routes/facultyPortal'));
 app.use('/api/subjects', require('./routes/subjects'));
 app.use('/api/mappings', require('./routes/mappings'));
 app.use('/api/students', require('./routes/students'));
@@ -89,7 +90,7 @@ if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`=======================================================`);
     console.log(` Faculty-Student Selection Portal (FSSP) Server Started `);
-    console.log(` Roles: ADMIN & STUDENT only`);
+    console.log(` Roles: ADMIN, FACULTY & STUDENT`);
     console.log(` Running on: http://0.0.0.0:${PORT}`);
     console.log(`=======================================================`);
   });

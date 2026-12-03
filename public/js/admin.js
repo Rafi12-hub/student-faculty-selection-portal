@@ -994,6 +994,10 @@ function renderMappingsList() {
             <i class="fa-solid fa-plus"></i>
             <span>Map Subject to N Faculties</span>
           </button>
+          <button onclick="clearYear2Mappings()" class="py-2 px-3.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Clear all mappings for 2nd Year">
+            <i class="fa-solid fa-trash-can"></i>
+            <span>Clear 2nd Year Mappings</span>
+          </button>
           <button onclick="clearYear3Mappings()" class="py-2 px-3.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all cursor-pointer" title="Clear all mappings for 3rd Year">
             <i class="fa-solid fa-trash-can"></i>
             <span>Clear 3rd Year Mappings</span>
@@ -1451,15 +1455,15 @@ async function deleteMappingRecord(id, facultyName, subjectName) {
   }
 }
 
-async function clearYear3Mappings() {
-  if (!confirm('Are you sure you want to CLEAR ALL 3rd Year faculty mappings? You will be able to map all faculty members manually according to your choice.')) {
+async function clearMappingsByYear(year, label) {
+  if (!confirm(`Are you sure you want to CLEAR ALL ${label} faculty mappings? You will be able to map all faculty members manually according to your choice.`)) {
     return;
   }
 
   try {
-    const res = await api.delete('/api/mappings/clear-year/3');
+    const res = await api.delete(`/api/mappings/clear-year/${year}`);
     if (res && res.success) {
-      showToast(res.message || 'All 3rd Year mappings have been cleared successfully.', 'success');
+      showToast(res.message || `All ${label} mappings have been cleared successfully.`, 'success');
       loadAdminMappings();
     } else {
       showToast(res.message || 'Failed to clear mappings.', 'error');
@@ -1468,6 +1472,17 @@ async function clearYear3Mappings() {
     showToast(err.message, 'error');
   }
 }
+
+async function clearYear2Mappings() {
+  return clearMappingsByYear(2, '2nd Year');
+}
+
+async function clearYear3Mappings() {
+  return clearMappingsByYear(3, '3rd Year');
+}
+
+window.clearMappingsByYear = clearMappingsByYear;
+window.clearYear2Mappings = clearYear2Mappings;
 window.clearYear3Mappings = clearYear3Mappings;
 
 // =========================================================================
@@ -1593,6 +1608,10 @@ function renderStudentsList() {
           <button onclick="exportStudentsToCSV()" class="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors" title="Download Excel Compatible CSV">
             <i class="fa-solid fa-file-excel"></i>
             <span>Export to Excel</span>
+          </button>
+          <button onclick="openImportStudentsExcelModal()" class="py-2 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors" title="Import students in bulk from Excel (.xlsx/.xls/.csv)">
+            <i class="fa-solid fa-file-arrow-up"></i>
+            <span>Import Excel</span>
           </button>
           <button onclick="openBulkStudentsModal()" class="py-2 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors">
             <i class="fa-solid fa-file-import"></i>
@@ -1981,6 +2000,325 @@ async function populateSampleStudents() {
   }
 }
 
+let PARSED_STUDENT_IMPORT = { valid: [], errors: [] };
+
+function openImportStudentsExcelModal() {
+  PARSED_STUDENT_IMPORT = { valid: [], errors: [] };
+
+  openModal({
+    title: 'Bulk Import Students from Excel',
+    maxWidth: 'max-w-2xl',
+    body: `
+      <div class="space-y-4 text-xs">
+        <div class="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-950 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="font-bold text-indigo-900">Required Excel Sheet Format &amp; Conditions</strong>
+            <button type="button" onclick="downloadStudentImportTemplate()" class="px-2.5 py-1 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors">
+              <i class="fa-solid fa-download"></i>
+              <span>Download Sample Sheet</span>
+            </button>
+          </div>
+          <ul class="list-disc list-inside space-y-1 text-[11px] text-indigo-900">
+            <li>Exact required columns: <strong>Reg No</strong>, <strong>Name</strong>, <strong>Password</strong>, and <strong>Group</strong>.</li>
+            <li><strong>Group</strong> column must be <strong>Group A</strong> or <strong>Group B</strong> (also accepts Group 1 / Group 2 / A / B).</li>
+            <li>Student accounts and login credentials will be created automatically using <strong>Reg No</strong> as username and the sheet's <strong>Password</strong>.</li>
+            <li>Supported formats: <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code>.</li>
+          </ul>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Academic Year <span class="text-rose-500">*</span></label>
+            <select id="imp-stu-year" onchange="revalidateImportedStudentYearSem()" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold">
+              <option value="1">1st Year</option>
+              <option value="2">2nd Year</option>
+              <option value="3" selected>3rd Year</option>
+              <option value="4">4th Year</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Semester <span class="text-rose-500">*</span></label>
+            <select id="imp-stu-sem" onchange="revalidateImportedStudentYearSem()" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold">
+              <option value="1">Semester 1</option>
+              <option value="2">Semester 2</option>
+              <option value="3">Semester 3</option>
+              <option value="4">Semester 4</option>
+              <option value="5">Semester 5</option>
+              <option value="6" selected>Semester 6</option>
+              <option value="7">Semester 7</option>
+              <option value="8">Semester 8</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1.5">Select Excel / CSV File <span class="text-rose-500">*</span></label>
+          <input type="file" id="imp-stu-file" accept=".xlsx,.xls,.csv" onchange="handleStudentExcelFileChange(event)" class="w-full p-2.5 bg-slate-50 border border-dashed border-slate-300 rounded-xl text-xs cursor-pointer file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700">
+        </div>
+
+        <div id="imp-stu-preview" class="hidden space-y-2">
+          <!-- Preview summary and table rendered here -->
+        </div>
+      </div>
+    `,
+    footer: `
+      <button type="button" onclick="closeModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs">Cancel</button>
+      <button type="button" id="btn-confirm-stu-import" onclick="submitStudentExcelImport()" disabled class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs flex items-center gap-1.5">
+        <i class="fa-solid fa-cloud-arrow-up"></i>
+        <span>Import Students</span>
+      </button>
+    `
+  });
+}
+
+function downloadStudentImportTemplate() {
+  const sampleRows = [
+    ['Reg No', 'Name', 'Password', 'Group'],
+    ['24091A05X1', 'SAMPLE STUDENT ONE', 'Pass@123', 'Group A'],
+    ['24091A05X2', 'SAMPLE STUDENT TWO', 'Pass@456', 'Group B']
+  ];
+
+  if (window.XLSX) {
+    const ws = window.XLSX.utils.aoa_to_sheet(sampleRows);
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    window.XLSX.writeFile(wb, 'RGMCET_Student_Import_Template.xlsx');
+    showToast('Sample Excel template downloaded.', 'success');
+    return;
+  }
+
+  const csv = '\uFEFF' + sampleRows.map(r => r.map(c => `"${c}"`).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'RGMCET_Student_Import_Template.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function parseCsvLines(text) {
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cur);
+      cur = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur);
+      if (row.some(cell => cell.trim() !== '')) rows.push(row);
+      row = [];
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  row.push(cur);
+  if (row.some(cell => cell.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function normalizeImportHeader(h) {
+  return String(h || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+function revalidateImportedStudentYearSem() {
+  const year = parseInt(document.getElementById('imp-stu-year')?.value || '3', 10);
+  const sem = parseInt(document.getElementById('imp-stu-sem')?.value || '6', 10);
+  PARSED_STUDENT_IMPORT.valid.forEach(s => {
+    s.academic_year = year;
+    s.semester = sem;
+  });
+}
+
+async function handleStudentExcelFileChange(event) {
+  const file = event.target.files && event.target.files[0];
+  const previewEl = document.getElementById('imp-stu-preview');
+  const submitBtn = document.getElementById('btn-confirm-stu-import');
+  if (!file || !previewEl || !submitBtn) return;
+
+  PARSED_STUDENT_IMPORT = { valid: [], errors: [] };
+  submitBtn.disabled = true;
+
+  try {
+    let rawRows = [];
+    const ext = file.name.split('.').pop().toLowerCase();
+
+    if (ext === 'csv' && !window.XLSX) {
+      const text = await file.text();
+      rawRows = parseCsvLines(text);
+    } else if (window.XLSX) {
+      const buf = await file.arrayBuffer();
+      const wb = window.XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      rawRows = window.XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+    } else {
+      throw new Error('Excel parser library is not loaded. Please upload a .csv file or check your internet connection.');
+    }
+
+    if (!rawRows || rawRows.length < 2) {
+      throw new Error('The uploaded sheet is empty or has no data rows.');
+    }
+
+    const headers = rawRows[0].map(normalizeImportHeader);
+    const regIdx = headers.findIndex(h => ['regno', 'registrationnumber', 'rollno', 'reg'].includes(h));
+    const nameIdx = headers.findIndex(h => ['name', 'studentname'].includes(h));
+    const pwIdx = headers.findIndex(h => ['password', 'pass', 'pwd'].includes(h));
+    const grpIdx = headers.findIndex(h => ['group', 'section', 'cohort', 'groupaorb'].includes(h));
+
+    const missingCols = [];
+    if (regIdx === -1) missingCols.push('Reg No');
+    if (nameIdx === -1) missingCols.push('Name');
+    if (pwIdx === -1) missingCols.push('Password');
+    if (grpIdx === -1) missingCols.push('Group');
+
+    if (missingCols.length > 0) {
+      throw new Error(`Invalid Excel columns. Missing required column(s): ${missingCols.join(', ')}. Expected: Reg No, Name, Password, Group.`);
+    }
+
+    const year = parseInt(document.getElementById('imp-stu-year')?.value || '3', 10);
+    const sem = parseInt(document.getElementById('imp-stu-sem')?.value || '6', 10);
+    const seenRegs = new Set();
+
+    for (let r = 1; r < rawRows.length; r++) {
+      const row = rawRows[r];
+      if (!row || row.every(c => String(c || '').trim() === '')) continue;
+
+      const regNo = String(row[regIdx] || '').trim().toUpperCase();
+      const name = String(row[nameIdx] || '').trim();
+      const password = String(row[pwIdx] || '').trim();
+      const rawGroup = String(row[grpIdx] || '').trim();
+
+      if (!regNo || !name || !password || !rawGroup) {
+        PARSED_STUDENT_IMPORT.errors.push(`Row ${r + 1}: Reg No, Name, Password, and Group are all required.`);
+        continue;
+      }
+
+      if (!/^(group[\s_-]*(1|2|a|b)|1|2|a|b)$/i.test(rawGroup)) {
+        PARSED_STUDENT_IMPORT.errors.push(`Row ${r + 1} (${regNo}): Invalid Group "${rawGroup}". Must be Group A or Group B.`);
+        continue;
+      }
+
+      if (seenRegs.has(regNo)) {
+        PARSED_STUDENT_IMPORT.errors.push(`Row ${r + 1} (${regNo}): Duplicate Reg No inside sheet.`);
+        continue;
+      }
+      seenRegs.add(regNo);
+
+      const normalizedGroupLabel = /^(group[\s_-]*(2|b)|2|b)$/i.test(rawGroup) ? 'Group B' : 'Group A';
+
+      PARSED_STUDENT_IMPORT.valid.push({
+        reg_no: regNo,
+        name,
+        password,
+        section: rawGroup,
+        groupLabel: normalizedGroupLabel,
+        academic_year: year,
+        semester: sem
+      });
+    }
+
+    const validCount = PARSED_STUDENT_IMPORT.valid.length;
+    const errCount = PARSED_STUDENT_IMPORT.errors.length;
+    submitBtn.disabled = validCount === 0;
+
+    previewEl.classList.remove('hidden');
+    previewEl.innerHTML = `
+      <div class="flex items-center justify-between p-3 rounded-xl border ${validCount > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}">
+        <span class="font-bold">Ready to import: ${validCount} valid student(s)</span>
+        ${errCount > 0 ? `<span class="font-bold text-rose-700">${errCount} invalid row(s) skipped</span>` : '<span class="text-emerald-700 font-semibold">All rows valid</span>'}
+      </div>
+      ${errCount > 0 ? `
+        <div class="max-h-28 overflow-y-auto p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 space-y-0.5">
+          ${PARSED_STUDENT_IMPORT.errors.map(e => `<div>&bull; ${escapeHtml(e)}</div>`).join('')}
+        </div>
+      ` : ''}
+      ${validCount > 0 ? `
+        <div class="max-h-44 overflow-y-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left text-[11px]">
+            <thead class="bg-slate-100 text-slate-600 font-bold sticky top-0">
+              <tr>
+                <th class="py-1.5 px-2.5">#</th>
+                <th class="py-1.5 px-2.5">Reg No</th>
+                <th class="py-1.5 px-2.5">Name</th>
+                <th class="py-1.5 px-2.5">Password</th>
+                <th class="py-1.5 px-2.5">Group</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${PARSED_STUDENT_IMPORT.valid.slice(0, 50).map((s, idx) => `
+                <tr>
+                  <td class="py-1.5 px-2.5 text-slate-400">${idx + 1}</td>
+                  <td class="py-1.5 px-2.5 font-bold mono-font">${escapeHtml(s.reg_no)}</td>
+                  <td class="py-1.5 px-2.5">${escapeHtml(s.name)}</td>
+                  <td class="py-1.5 px-2.5 mono-font text-slate-500">${escapeHtml(s.password)}</td>
+                  <td class="py-1.5 px-2.5 font-semibold text-indigo-700">${escapeHtml(s.groupLabel)}</td>
+                </tr>
+              `).join('')}
+              ${validCount > 50 ? `<tr><td colspan="5" class="py-1.5 px-2.5 text-center text-slate-400">...and ${validCount - 50} more rows</td></tr>` : ''}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
+    `;
+  } catch (err) {
+    previewEl.classList.remove('hidden');
+    previewEl.innerHTML = `<div class="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold">${err.message}</div>`;
+    showToast(err.message, 'error');
+  }
+}
+
+async function submitStudentExcelImport() {
+  if (!PARSED_STUDENT_IMPORT.valid.length) return;
+  const btn = document.getElementById('btn-confirm-stu-import');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i><span>Importing...</span>';
+  }
+
+  try {
+    revalidateImportedStudentYearSem();
+    const res = await api.post('/api/students/bulk', { students: PARSED_STUDENT_IMPORT.valid });
+    if (res && res.success) {
+      closeModal();
+      showToast(res.message, 'success');
+      if (res.errors && res.errors.length > 0) {
+        showToast(`${res.errors.length} row(s) skipped (e.g. ${res.errors[0]})`, 'warning');
+      }
+      loadAdminStudents();
+    }
+  } catch (err) {
+    showToast(err.message || 'Bulk import failed.', 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i><span>Import Students</span>';
+    }
+  }
+}
+
+window.openImportStudentsExcelModal = openImportStudentsExcelModal;
+window.downloadStudentImportTemplate = downloadStudentImportTemplate;
+window.handleStudentExcelFileChange = handleStudentExcelFileChange;
+window.revalidateImportedStudentYearSem = revalidateImportedStudentYearSem;
+window.submitStudentExcelImport = submitStudentExcelImport;
+
 async function viewStudentDetails(id) {
   try {
     const res = await api.get(`/api/students/${id}`);
@@ -2201,7 +2539,11 @@ function renderRoundsList() {
                       ${r.status}
                     </span>
                   </td>
-                  <td class="py-3.5 px-6 text-right space-x-2">
+                  <td class="py-3.5 px-6 text-right space-x-2 whitespace-nowrap">
+                    <button onclick="downloadAdminReportWord(${r.academic_year}, '${escapeQuote(r.target_group || 'ALL')}')" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors" title="Download Grouped Word (.doc) Roster for this Round">
+                      <i class="fa-solid fa-file-word"></i>
+                      <span>Word</span>
+                    </button>
                     <button onclick="toggleRoundStatus(${r.id}, '${r.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'}')" class="text-xs text-blue-600 hover:text-blue-800 font-semibold">
                       ${r.status === 'ACTIVE' ? 'Pause' : 'Activate'}
                     </button>
@@ -3289,134 +3631,45 @@ async function submitCancelSelection(e, selectionId) {
 // =========================================================================
 async function loadAdminReports() {
   const container = document.getElementById('admin-tab-content');
-  container.innerHTML = `<div class="py-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-2xl"></i></div>`;
+  if (!container) return;
 
-  try {
-    const [allocRes, demandRes] = await Promise.all([
-      api.get('/api/reports/faculty-allocations'),
-      api.get('/api/reports/subject-demand')
-    ]);
-
-    const allocations = allocRes ? allocRes.allocations : [];
-    const subjects = demandRes ? demandRes.subjects : [];
-
-    container.innerHTML = `
-      <div class="space-y-8">
-        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h3 class="text-base font-bold text-slate-900">Official Allocation & Demand Reports</h3>
-            <p class="text-xs text-slate-500">Comprehensive capacity audits, occupancy percentages, and course demand metrics.</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2 no-print">
-            <select id="report-excel-year" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="ALL">All Academic Years</option>
-              <option value="2">2nd Year Only</option>
-              <option value="3">3rd Year Only</option>
-            </select>
-            <button onclick="downloadReportExcel('selections')" class="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all">
-              <i class="fa-solid fa-file-excel"></i>
-              <span>Export Selections</span>
-            </button>
-            <button onclick="downloadReportExcel('unselected')" class="py-2 px-3.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all" title="Download Excel sheet of students who have not selected faculty">
-              <i class="fa-solid fa-user-xmark"></i>
-              <span>Export Pending Students</span>
-            </button>
-            <button onclick="downloadReportExcel('faculty')" class="py-2 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all">
-              <i class="fa-solid fa-chalkboard-user"></i>
-              <span>Export Faculty Allocations</span>
-            </button>
-            <button onclick="window.print()" class="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all">
-              <i class="fa-solid fa-print"></i>
-              <span>Print</span>
-            </button>
-          </div>
+  container.innerHTML = `
+    <div class="space-y-8">
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Official Selection &amp; Roster Reports</h3>
+          <p class="text-xs text-slate-500">Export student selections, pending student lists, faculty allocations, and formatted Word rosters.</p>
         </div>
-
-        <!-- Faculty Allocation Table -->
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden printable-area">
-          <div class="p-5 border-b border-slate-100 bg-slate-50/50">
-            <h4 class="text-sm font-bold text-slate-900">1. Faculty Teaching Allocation & Occupancy Report</h4>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
-                <tr>
-                  <th class="py-3 px-6">Faculty Member</th>
-                  <th class="py-3 px-6">Subject</th>
-                  <th class="py-3 px-6">Year & Sem</th>
-                  <th class="py-3 px-6">Capacity</th>
-                  <th class="py-3 px-6">Allocated</th>
-                  <th class="py-3 px-6">Available</th>
-                  <th class="py-3 px-6">Occupancy Rate</th>
-                  <th class="py-3 px-6">Availability Status</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${allocations.length === 0 ? `
-                  <tr><td colspan="8" class="py-8 text-center text-slate-400">No mappings to report.</td></tr>
-                ` : allocations.map(a => `
-                  <tr>
-                    <td class="py-3 px-6 font-bold text-slate-900">${a.faculty_name} (${a.faculty_code})</td>
-                    <td class="py-3 px-6">${a.subject_name} (${a.subject_code})</td>
-                    <td class="py-3 px-6">Y${a.academic_year} S${a.semester}</td>
-                    <td class="py-3 px-6 font-bold">${a.capacity}</td>
-                    <td class="py-3 px-6 font-bold text-blue-600">${a.allocated_seats}</td>
-                    <td class="py-3 px-6 font-bold text-emerald-600">${a.available_seats}</td>
-                    <td class="py-3 px-6 font-bold">${a.occupancy_pct}%</td>
-                    <td class="py-3 px-6">
-                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${a.available_seats === 0 ? 'bg-rose-100 text-rose-700 border border-rose-200' : ((a.occupancy_pct > 40) ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200')}">
-                        <span class="w-2 h-2 rounded-full ${a.available_seats === 0 ? 'bg-rose-500' : ((a.occupancy_pct > 40) ? 'bg-amber-400' : 'bg-emerald-500')}"></span>
-                        ${a.availability_label || (a.available_seats === 0 ? 'Full' : (a.occupancy_pct > 40 ? 'Filling Fast' : 'Available'))}
-                      </span>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Subject Demand Table -->
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden printable-area">
-          <div class="p-5 border-b border-slate-100 bg-slate-50/50">
-            <h4 class="text-sm font-bold text-slate-900">2. Subject Capacity & Student Demand Analysis</h4>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
-                <tr>
-                  <th class="py-3 px-6">Subject Code & Name</th>
-                  <th class="py-3 px-6">Year & Sem</th>
-                  <th class="py-3 px-6">Faculty Count</th>
-                  <th class="py-3 px-6">Total Seats</th>
-                  <th class="py-3 px-6">Allocated</th>
-                  <th class="py-3 px-6">Eligible Students</th>
-                  <th class="py-3 px-6">Fill Rate</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${subjects.length === 0 ? `
-                  <tr><td colspan="7" class="py-8 text-center text-slate-400">No subjects to report.</td></tr>
-                ` : subjects.map(s => `
-                  <tr>
-                    <td class="py-3 px-6 font-bold text-slate-900">${s.name} (${s.code})</td>
-                    <td class="py-3 px-6">Y${s.academic_year} S${s.semester}</td>
-                    <td class="py-3 px-6">${s.faculty_count}</td>
-                    <td class="py-3 px-6 font-bold">${s.total_capacity}</td>
-                    <td class="py-3 px-6 font-bold text-blue-600">${s.total_allocated}</td>
-                    <td class="py-3 px-6 text-slate-600">${s.eligible_students}</td>
-                    <td class="py-3 px-6 font-bold">${s.fill_rate}%</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
+        <div class="flex flex-wrap items-center gap-2 no-print">
+          <select id="report-excel-year" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="ALL">All Academic Years</option>
+            <option value="2">2nd Year Only</option>
+            <option value="3">3rd Year Only</option>
+          </select>
+          <button onclick="downloadReportExcel('selections')" class="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Export Selections</span>
+          </button>
+          <button onclick="downloadAdminReportWord()" class="py-2 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all" title="Download formatted Word (.doc) student selection list with college header and footer">
+            <i class="fa-solid fa-file-word"></i>
+            <span>Download Word</span>
+          </button>
+          <button onclick="downloadReportExcel('unselected')" class="py-2 px-3.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all" title="Download Excel sheet of students who have not selected faculty">
+            <i class="fa-solid fa-user-xmark"></i>
+            <span>Export Pending Students</span>
+          </button>
+          <button onclick="downloadReportExcel('faculty')" class="py-2 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5 transition-all">
+            <i class="fa-solid fa-chalkboard-user"></i>
+            <span>Export Faculty Allocations</span>
+          </button>
+          <button onclick="window.print()" class="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all">
+            <i class="fa-solid fa-print"></i>
+            <span>Print</span>
+          </button>
         </div>
       </div>
-    `;
-  } catch (err) {
-    container.innerHTML = `<div class="p-6 bg-rose-50 text-rose-700 rounded-2xl text-xs">${err.message}</div>`;
-  }
+    </div>
+  `;
 }
 
 // =========================================================================
@@ -3508,6 +3761,51 @@ function downloadReportExcel(type) {
     showToast('Excel report download initiated.', 'success');
   }
 }
+
+async function downloadAdminReportWord(overrideYear = null, overrideGroup = 'ALL') {
+  if (!STATE.token) {
+    showToast('Session expired. Please sign in again.', 'warning');
+    return;
+  }
+
+  try {
+    showToast('Generating grouped Word document (Subject → Faculty → Group)...', 'info');
+    const yearSelect = overrideYear !== null && overrideYear !== undefined
+      ? String(overrideYear)
+      : (document.getElementById('report-excel-year') ? document.getElementById('report-excel-year').value : 'ALL');
+
+    const res = await api.get('/api/selections/live?status=CONFIRMED');
+    let records = res && res.selections ? [...res.selections] : [];
+
+    if (yearSelect !== 'ALL') {
+      const yrNum = parseInt(yearSelect, 10);
+      records = records.filter(r => Number(r.student_academic_year) === yrNum);
+    }
+
+    if (overrideGroup && overrideGroup !== 'ALL') {
+      const targetShort = formatShortGroup(overrideGroup);
+      records = records.filter(r => formatShortGroup(r.student_section) === targetShort);
+    }
+
+    const sections = buildGroupedSelectionSections(records);
+    const datePart = new Date().toISOString().slice(0, 10);
+    const yearTag = yearSelect === 'ALL' ? 'ALL' : `Year${yearSelect}`;
+    const grpTag = overrideGroup && overrideGroup !== 'ALL' ? `_Group${formatShortGroup(overrideGroup)}` : '';
+
+    await generateGroupedSelectionWord({
+      sections,
+      filename: `RGMCET_CSE_Selections_${yearTag}${grpTag}_${datePart}.doc`
+    });
+
+    if (sections.length > 0) {
+      showToast(`Word document generated (${sections.length} faculty-subject-group sections).`, 'success');
+    }
+  } catch (err) {
+    console.error('Admin Word report error:', err);
+    showToast(err.message || 'Failed to generate Word document.', 'error');
+  }
+}
+window.downloadAdminReportWord = downloadAdminReportWord;
 
 // Clear / Reset selections handler
 function openClearSelectionsModal() {
